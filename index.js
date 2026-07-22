@@ -1,7 +1,13 @@
 const { WebSocketServer } = require('ws');
 const { Client, GatewayIntentBits } = require('discord.js');
-const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, EndBehaviorType } = require('@discordjs/voice');
-const prism = require('prism-media');
+const { 
+    joinVoiceChannel, 
+    createAudioPlayer, 
+    createAudioResource, 
+    AudioPlayerStatus, 
+    VoiceConnectionStatus, 
+    entersState 
+} = require('@discordjs/voice');
 
 const PORT = process.env.PORT || 3000;
 const wss = new WebSocketServer({ port: PORT });
@@ -10,7 +16,7 @@ const wss = new WebSocketServer({ port: PORT });
 const sessions = new Map();
 
 wss.on('connection', (ws) => {
-    console.log('Nueva conexión de TurboWarp');
+    console.log('Nueva conexión de TurboWarp recibida.');
 
     ws.on('message', async (message) => {
         try {
@@ -27,12 +33,13 @@ wss.on('connection', (ws) => {
                 });
 
                 client.once('ready', () => {
-                    sessions.set(ws, { client, connection: null, player: null, receiver: null });
+                    sessions.set(ws, { client, connection: null, player: null });
                     ws.send(JSON.stringify({ type: 'ready', username: client.user.tag }));
+                    console.log(`Bot conectado: ${client.user.tag}`);
                 });
 
                 await client.login(data.token).catch(err => {
-                    ws.send(JSON.stringify({ type: 'error', message: 'Token de bot inválido o rechazado por la API oficial' }));
+                    ws.send(JSON.stringify({ type: 'error', message: 'Token de bot inválido.' }));
                 });
             }
 
@@ -42,13 +49,16 @@ wss.on('connection', (ws) => {
                 if (!session || !session.client) return;
 
                 const guild = session.client.guilds.cache.get(data.guildId);
-                if (!guild) return;
+                if (!guild) {
+                    ws.send(JSON.stringify({ type: 'error', message: 'No se encontró el servidor (Guild).' }));
+                    return;
+                }
 
                 const connection = joinVoiceChannel({
                     channelId: data.channelId,
                     guildId: guild.id,
                     adapterCreator: guild.voiceAdapterCreator,
-                    selfDeaf: false // Importante para poder escuchar
+                    selfDeaf: false // Importante para poder escuchar en el futuro
                 });
 
                 session.connection = connection;
@@ -58,19 +68,37 @@ wss.on('connection', (ws) => {
             // 3. Reproducir un archivo de audio o URL
             if (data.action === 'play_audio') {
                 const session = sessions.get(ws);
-                if (!session || !session.connection) return;
+                
+                if (!session || !session.connection) {
+                    ws.send(JSON.stringify({ type: 'error', message: 'El bot no está en un canal de voz.' }));
+                    return;
+                }
 
-                const player = createAudioPlayer();
-                // data.url puede ser un enlace .mp3 directo
-                const resource = createAudioResource(data.url); 
+                try {
+                    // CRÍTICO: Esperar hasta 20 segundos a que la conexión esté 100% lista
+                    await entersState(session.connection, VoiceConnectionStatus.Ready, 20000);
 
-                player.play(resource);
-                session.connection.subscribe(player);
-                session.player = player;
+                    const player = createAudioPlayer();
+                    const resource = createAudioResource(data.url); 
 
-                player.on(AudioPlayerStatus.Playing, () => {
-                    ws.send(JSON.stringify({ type: 'audio_started' }));
-                });
+                    player.play(resource);
+                    session.connection.subscribe(player);
+                    session.player = player;
+
+                    player.on(AudioPlayerStatus.Playing, () => {
+                        ws.send(JSON.stringify({ type: 'audio_started' }));
+                    });
+
+                    // Capturar errores de audio que antes eran silenciosos
+                    player.on('error', error => {
+                        console.error('Error interno del reproductor:', error.message);
+                        ws.send(JSON.stringify({ type: 'error', message: 'Error de audio: ' + error.message }));
+                    });
+
+                } catch (error) {
+                    console.error('Error al intentar reproducir:', error);
+                    ws.send(JSON.stringify({ type: 'error', message: 'Falló la conexión de voz al reproducir: ' + error.toString() }));
+                }
             }
 
             // 4. Salir del canal
@@ -84,17 +112,19 @@ wss.on('connection', (ws) => {
             }
 
         } catch (error) {
+            console.error('Error procesando mensaje:', error);
             ws.send(JSON.stringify({ type: 'error', message: error.toString() }));
         }
     });
 
-    // Limpieza automática cuando se cierra la pestaña en TurboWarp
+    // Limpieza automática cuando se cierra la pestaña en TurboWarp o se pierde conexión
     ws.on('close', () => {
         const session = sessions.get(ws);
         if (session) {
             if (session.connection) session.connection.destroy();
             if (session.client) session.client.destroy();
             sessions.delete(ws);
+            console.log('Sesión limpiada tras desconexión.');
         }
     });
 });
