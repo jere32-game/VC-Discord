@@ -8,11 +8,11 @@ const {
     VoiceConnectionStatus, 
     entersState 
 } = require('@discordjs/voice');
+const { Readable } = require('stream'); // ¡CRÍTICO PARA LAS DATA URLS!
 
 const PORT = process.env.PORT || 3000;
 const wss = new WebSocketServer({ port: PORT });
 
-// Mapa para gestionar múltiples bots simultáneamente sin que se crucen
 const sessions = new Map();
 
 wss.on('connection', (ws) => {
@@ -21,6 +21,12 @@ wss.on('connection', (ws) => {
     ws.on('message', async (message) => {
         try {
             const data = JSON.parse(message);
+
+            // 0. Latido para evitar desconexiones de Render
+            if (data.action === 'ping') {
+                ws.send(JSON.stringify({ type: 'pong' }));
+                return;
+            }
 
             // 1. Iniciar sesión con el token del usuario
             if (data.action === 'login') {
@@ -58,7 +64,7 @@ wss.on('connection', (ws) => {
                     channelId: data.channelId,
                     guildId: guild.id,
                     adapterCreator: guild.voiceAdapterCreator,
-                    selfDeaf: false // Importante para poder escuchar en el futuro
+                    selfDeaf: false
                 });
 
                 session.connection = connection;
@@ -75,11 +81,21 @@ wss.on('connection', (ws) => {
                 }
 
                 try {
-                    // CRÍTICO: Esperar hasta 20 segundos a que la conexión esté 100% lista
                     await entersState(session.connection, VoiceConnectionStatus.Ready, 20000);
 
                     const player = createAudioPlayer();
-                    const resource = createAudioResource(data.url); 
+                    let resource;
+
+                    // PARCHE DE AUDIO: Lógica para leer Data URLs crudos
+                    if (data.url.startsWith('data:')) {
+                        const base64Data = data.url.split(',')[1];
+                        const buffer = Buffer.from(base64Data, 'base64');
+                        const stream = Readable.from(buffer);
+                        resource = createAudioResource(stream);
+                    } else {
+                        // Enlace directo normal
+                        resource = createAudioResource(data.url); 
+                    }
 
                     player.play(resource);
                     session.connection.subscribe(player);
@@ -89,7 +105,6 @@ wss.on('connection', (ws) => {
                         ws.send(JSON.stringify({ type: 'audio_started' }));
                     });
 
-                    // Capturar errores de audio que antes eran silenciosos
                     player.on('error', error => {
                         console.error('Error interno del reproductor:', error.message);
                         ws.send(JSON.stringify({ type: 'error', message: 'Error de audio: ' + error.message }));
@@ -117,7 +132,6 @@ wss.on('connection', (ws) => {
         }
     });
 
-    // Limpieza automática cuando se cierra la pestaña en TurboWarp o se pierde conexión
     ws.on('close', () => {
         const session = sessions.get(ws);
         if (session) {
