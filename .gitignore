@@ -1,0 +1,19 @@
+# Dependencias (Render las instala solas con npm install)
+node_modules/
+
+# Variables de entorno con secretos - NUNCA subir esto a GitHub
+.env
+.env.local
+
+# Grabaciones de voz generadas por el bot
+/recordings/
+*.pcm
+*.ogg
+
+# Logs
+npm-debug.log*
+*.log
+
+# Archivos del sistema operativo
+.DS_Store
+Thumbs.db

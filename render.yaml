@@ -1,0 +1,27 @@
+# ==========================================================
+# Blueprint de Render. Si subes este repo a GitHub y en Render
+# eliges "New +" -> "Blueprint", Render lee este archivo y crea
+# el servicio automáticamente con esta configuración.
+#
+# Igual necesitas rellenar las variables marcadas con "sync: false"
+# a mano en el Dashboard -> tu servicio -> Environment, porque son
+# secretas y Render nunca las pide en este archivo.
+# ==========================================================
+services:
+  - type: web
+    name: mi-bot-discord
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install
+    startCommand: npm start
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_GUILD_ID
+        sync: false
